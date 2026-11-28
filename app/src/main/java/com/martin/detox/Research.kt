@@ -130,16 +130,17 @@ private val HabitCurve = Curve(
 /** Approximate peak dopamine, % of baseline, from rat microdialysis (Di Chiara & Imperato 1988 and follow-ups). Popular rounded figures. */
 val DopamineScale = listOf("Tasty food" to 150, "Sex" to 200, "Nicotine" to 225, "Cocaine" to 350, "Amphetamine" to 1000)
 
-/** Linear interpolation, held flat before the first and after the last point. */
-fun Curve.at(day: Double): Double {
-    val p = points
-    if (day <= p.first().day) return p.first().value
-    if (day >= p.last().day) return p.last().value
-    val i = p.indexOfFirst { it.day > day }
-    val a = p[i - 1]
-    val b = p[i]
+/** Linear interpolation between points sorted by day, held flat before the first and after the last point. */
+fun List<Point>.valueAt(day: Double): Double {
+    if (day <= first().day) return first().value
+    if (day >= last().day) return last().value
+    val i = indexOfFirst { it.day > day }
+    val a = this[i - 1]
+    val b = this[i]
     return a.value + (b.value - a.value) * (day - a.day) / (b.day - a.day)
 }
+
+fun Curve.at(day: Double) = points.valueAt(day)
 
 /** Share of quit attempts that ended before reaching [day]: "you've lasted longer than X%". */
 fun outlastedPercent(r: Research, day: Double) = (1 - r.survival.at(day)) * 100

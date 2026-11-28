@@ -49,6 +49,14 @@ private enum class Tab(val label: String) { BODY("Body"), BRAIN("Brain"), BADGES
 
 private val GroupOrder = listOf("Streak", "Body", "Brain", "Money", "Avoided", "Willpower", "Special")
 private val dateTime = DateTimeFormatter.ofPattern("d. M. yyyy HH:mm")
+private val DayMonth = DateTimeFormatter.ofPattern("d. M.")
+
+private fun afterDays(days: Double) = if (days < 1.0 / 24 / 60) "At the start" else "After " + formatDuration((days * DAY).toLong())
+
+@Composable
+private fun TouchHint() {
+    Text("Tip: touch or drag across a chart to read exact values.", color = Muted, style = MaterialTheme.typography.bodySmall)
+}
 
 @Composable
 fun DetailScreen(dao: DetoxDao, id: Long, go: (Screen) -> Unit, back: () -> Unit) {
@@ -241,6 +249,7 @@ private fun LazyListScope.brainTab(h: Habit, st: Stats, cravings: List<Craving>)
     val r = h.kind.research
     val day = st.currentMs.toDouble() / DAY
     val accent = h.kind.start()
+    item { TouchHint() }
     item {
         val outlasted = outlastedPercent(r, day)
         ChartPanel(r.survival.title, r.survival.caption) {
@@ -253,7 +262,10 @@ private fun LazyListScope.brainTab(h: Habit, st: Stats, cravings: List<Craving>)
                 "Of attempts at your stage, about ${weekRiskPercent(r, day).roundToInt()}% slip in the next 7 days. That risk keeps falling the longer you go.",
                 color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             )
-            LineChart(listOf(Series(sampled(r.survival, 365.0, logX = true), accent, fill = true)), 365.0, 1.0, DayTicks, logX = true, marker = day, yTicks = Pct)
+            LineChart(
+                listOf(Series(sampled(r.survival, 365.0, logX = true), accent, { "${(it * 100).roundToInt()}% of attempts still going: top ${(it * 100).roundToInt()}%" }, fill = true)),
+                365.0, 1.0, DayTicks, ::afterDays, logX = true, marker = day, yTicks = Pct,
+            )
             Source(r.survival.source)
         }
     }
@@ -272,7 +284,10 @@ private fun LazyListScope.brainTab(h: Habit, st: Stats, cravings: List<Craving>)
             GradientBar((now / 100).toFloat(), h.kind.brush(), Modifier.padding(vertical = 10.dp))
             val maxX = end.day * 1.25
             val log = maxX > 120
-            LineChart(listOf(Series(sampled(rec, maxX, log), accent, fill = true)), maxX, 100.0, dayTicks(maxX, log), logX = log, marker = day, yTicks = listOf(0.0 to "0%", 50.0 to "50%", 100.0 to "100%"))
+            LineChart(
+                listOf(Series(sampled(rec, maxX, log), accent, { "${it.roundToInt()}% recovered" }, fill = true)),
+                maxX, 100.0, dayTicks(maxX, log), ::afterDays, logX = log, marker = day, yTicks = listOf(0.0 to "0%", 50.0 to "50%", 100.0 to "100%"),
+            )
             Source(rec.source)
         }
     }
@@ -293,8 +308,11 @@ private fun LazyListScope.brainTab(h: Habit, st: Stats, cravings: List<Craving>)
                 color = Color.White, modifier = Modifier.padding(bottom = 12.dp),
             )
             LineChart(
-                listOf(Series(sampled(wd, maxX, log), accent, fill = true), Series(logged, Color.White, dots = true)),
-                maxX, 1.0, dayTicks(maxX, log), logX = log, marker = day, yTicks = listOf(0.0 to "none", 1.0 to "peak"),
+                listOf(
+                    Series(sampled(wd, maxX, log), accent, { "${(it * 100).roundToInt()}% of peak intensity" }, fill = true),
+                    Series(logged, Color.White, { "Your craving: ${(it * 5).roundToInt()}/5" }, dots = true),
+                ),
+                maxX, 1.0, dayTicks(maxX, log), ::afterDays, logX = log, marker = day, yTicks = listOf(0.0 to "none", 1.0 to "peak"),
             )
             Source(wd.source)
         }
@@ -314,8 +332,9 @@ private fun LazyListScope.brainTab(h: Habit, st: Stats, cravings: List<Craving>)
                 val (using, clean) = rollercoaster(h.perDay, peakPct)
                 Text("A day while using vs. a clean day", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
                 LineChart(
-                    listOf(Series(using, Bad), Series(clean, Good)), 24.0, peakPct + 20.0,
+                    listOf(Series(using, Bad, { "Using: ${it.roundToInt()}%" }), Series(clean, Good, { "Clean: ${it.roundToInt()}%" })), 24.0, peakPct + 20.0,
                     listOf(0.0 to "0:00", 6.0 to "6:00", 12.0 to "12:00", 18.0 to "18:00", 24.0 to "24:00"),
+                    { t -> "%d:%02d".format(t.toInt() % 24, (t * 60).roundToInt() % 60) },
                     baseline = 100.0, yTicks = listOf(100.0 to "100%", peakPct.toDouble() to "$peakPct%"),
                 )
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -426,22 +445,30 @@ private fun BadgeDialog(a: Achievement, onDismiss: () -> Unit) {
 
 private fun LazyListScope.chartsTab(h: Habit, st: Stats, cravings: List<Craving>, now: Long) {
     val brush = Brush.verticalGradient(listOf(h.kind.start(), h.kind.end()))
+    item { TouchHint() }
     item {
         ChartPanel("Streaks", "Days of each attempt; the green one is running now.") {
             if (st.attempts.size < 2) Text("One unbroken streak so far: ${formatDuration(st.currentMs)}. Keep it that way.", color = Color.White)
-            else BarChart(st.attempts.map { it.millis(now).toFloat() / DAY }, brush, Triple("1st", "", "now"), highlightLast = true)
+            else BarChart(
+                st.attempts.map { it.millis(now).toFloat() / DAY }, brush, Triple("1st", "", "now"),
+                { i -> (if (i == st.attempts.lastIndex) "Now: " else "Attempt ${i + 1}: ") + formatDuration(st.attempts[i].millis(now)) },
+                highlightLast = true,
+            )
         }
     }
     item {
         val today = LocalDate.now()
         ChartPanel("Cravings, last 30 days", "${cravings.count { it.at > now - 30 * DAY }} logged, ${cravings.count { it.resisted && it.at > now - 30 * DAY }} beaten") {
-            BarChart(perDay(cravings.map { it.at }, today, 30).map { it.toFloat() }, brush,
-                Triple(today.minusDays(29).format(DateTimeFormatter.ofPattern("d. M.")), "", "today"))
+            val counts = perDay(cravings.map { it.at }, today, 30)
+            BarChart(counts.map { it.toFloat() }, brush, Triple(today.minusDays(29).format(DayMonth), "", "today"),
+                { i -> "${today.minusDays(29L - i).format(DayMonth)}: ${counts[i]} " + if (counts[i] == 1) "craving" else "cravings" })
         }
     }
     item {
         ChartPanel("When cravings hit", "By hour of the day. Plan something for the peak hours.") {
-            BarChart(perHour(cravings.map { it.at }).map { it.toFloat() }, brush, Triple("0:00", "12:00", "23:00"))
+            val counts = perHour(cravings.map { it.at })
+            BarChart(counts.map { it.toFloat() }, brush, Triple("0:00", "12:00", "23:00"),
+                { i -> "$i:00–${i + 1}:00: ${counts[i]} " + if (counts[i] == 1) "craving" else "cravings" })
         }
     }
     val triggers = cravings.mapNotNull { it.trigger }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(6)
