@@ -125,6 +125,21 @@ fun achievements(habit: Habit, s: Stats, cravings: List<Craving>, now: Long, zon
     habit.kind.milestones.forEachIndexed { i, m ->
         out += Achievement("body${m.minutes}", "Body", "❤️", m.title, m.body, s.currentMs.toDouble() / MINUTE, m.minutes.toDouble(), tier(i, habit.kind.milestones.size))
     }
+    val r = habit.kind.research
+    val bestDays = best / DAY
+    // Curves that level off above 5% (the classic relapse curve) simply have fewer rank badges.
+    listOf(50, 75, 90, 95).filter { outlastedPercent(r, r.survival.points.last().day) >= it }.forEachIndexed { i, pct ->
+        val needDay = dayReaching(r) { outlastedPercent(r, it) >= pct }
+        out += Achievement("rank$pct", "Brain", listOf("📊", "🥉", "🥈", "🥇")[i], "Top ${100 - pct}%",
+            "Last longer than $pct% of quit attempts in the research: about ${formatDuration((needDay * DAY).toLong())} in one go.", bestDays, needDay, tier(i, 4))
+    }
+    val peak = r.withdrawal.points.maxBy { it.value }.day
+    out += Achievement("peak", "Brain", "⛰️", "Past the peak", "Get past the day withdrawal usually peaks (day ${formatCount(peak)}).", s.currentMs.toDouble() / DAY, peak + 1, Tier.SILVER)
+    val full = r.recovery.points.first { it.value >= 100 || it == r.recovery.points.last() }.day
+    val half = dayReaching(r) { r.recovery.at(it) >= 50 }
+    out += Achievement("brain50", "Brain", "🧠", "${r.recovery.title}: halfway", "${r.recovery.caption}: 50%.", s.currentMs.toDouble() / DAY, half, Tier.SILVER)
+    out += Achievement("brain100", "Brain", "✨", "${r.recovery.title}: reset", "${r.recovery.caption}: as far as research tracks it.", s.currentMs.toDouble() / DAY, full, Tier.DIAMOND)
+
     fun special(id: String, emoji: String, title: String, detail: String, done: Boolean, t: Tier) =
         Achievement(id, "Special", emoji, title, detail, if (done) 1.0 else 0.0, 1.0, t)
     val hourOf = { c: Craving -> Instant.ofEpochMilli(c.at).atZone(zone).hour }
@@ -138,6 +153,10 @@ fun achievements(habit: Habit, s: Stats, cravings: List<Craving>, now: Long, zon
     out += special("journal", "🔍", "Know your triggers", "Log 10 cravings with what triggered them.", cravings.count { it.trigger != null } >= 10, Tier.SILVER)
     return out
 }
+
+/** First whole day (up to ten years) where [reached] holds; curves are monotonic so a scan is enough. */
+private fun dayReaching(r: Research, reached: (Double) -> Boolean): Double =
+    (0..3650).firstOrNull { reached(it.toDouble()) }?.toDouble() ?: error("No day reaches the goal on ${r.survival.title}")
 
 /** True when some attempt spans a full Saturday 00:00 to Monday 00:00. */
 fun coversWeekend(attempts: List<Attempt>, now: Long, zone: ZoneId): Boolean = attempts.any { a ->

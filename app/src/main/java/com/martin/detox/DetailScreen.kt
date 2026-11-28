@@ -42,11 +42,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
-private enum class Tab(val label: String) { BODY("Body"), BADGES("Badges"), CHARTS("Charts"), LOG("Log") }
+private enum class Tab(val label: String) { BODY("Body"), BRAIN("Brain"), BADGES("Badges"), CHARTS("Charts"), LOG("Log") }
 
-private val GroupOrder = listOf("Streak", "Body", "Money", "Avoided", "Willpower", "Special")
+private val GroupOrder = listOf("Streak", "Body", "Brain", "Money", "Avoided", "Willpower", "Special")
 private val dateTime = DateTimeFormatter.ofPattern("d. M. yyyy HH:mm")
 
 @Composable
@@ -107,6 +108,7 @@ fun DetailScreen(dao: DetoxDao, id: Long, go: (Screen) -> Unit, back: () -> Unit
             }
             when (tab) {
                 Tab.BODY -> bodyTab(h, st)
+                Tab.BRAIN -> brainTab(h, st, cravings)
                 Tab.BADGES -> badgesTab(ach) { badge = it }
                 Tab.CHARTS -> chartsTab(h, st, cravings, now)
                 Tab.LOG -> logTab(relapses, cravings, onDeleteRelapse = { scope.launch { dao.deleteRelapse(it) } }, onDeleteCraving = { scope.launch { dao.deleteCraving(it) } })
@@ -174,6 +176,11 @@ private fun StatGrid(h: Habit, st: Stats) {
         add(Triple("🏅", formatDuration(st.bestMs), "best streak"))
         add(Triple("💪", "${st.resisted}", "cravings beaten"))
         h.kind.lifeMinutesPerUnit?.let { add(Triple("❤️", formatDuration((st.unitsAvoided * it * MINUTE).toLong()), "of life regained")) }
+        if (h.kind.research.dopaminePct != null) add(Triple("⚡", formatCount(st.unitsAvoided), "dopamine hits dodged"))
+        if (h.unit == h.kind.unit) {
+            h.kind.research.extras.forEach { add(Triple(it.emoji, formatCount(st.unitsAvoided * it.perUnit), it.label)) }
+            if (h.kind == Kind.SOCIAL) add(Triple("⏱️", formatDuration((st.unitsAvoided * HOUR).toLong()), "of your time back"))
+        }
         add(Triple("🔁", "${st.relapses}", if (st.relapses == 1) "restart" else "restarts"))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -222,6 +229,135 @@ private fun LazyListScope.bodyTab(h: Habit, st: Stats) {
         }
     }
     item { Text(disclaimer(h.kind), color = Muted, style = MaterialTheme.typography.bodySmall) }
+}
+
+private val Pct = listOf(0.0 to "0%", 0.5 to "50%", 1.0 to "100%")
+private val DayTicks = listOf(1.0 to "1d", 7.0 to "1w", 30.0 to "1mo", 90.0 to "3mo", 365.0 to "1y")
+
+/** On a linear axis the short ticks would pile up at the left edge, so they are dropped. */
+private fun dayTicks(maxX: Double, logX: Boolean) = DayTicks.filter { it.first <= maxX && (logX || it.first >= maxX / 8) }
+
+private fun LazyListScope.brainTab(h: Habit, st: Stats, cravings: List<Craving>) {
+    val r = h.kind.research
+    val day = st.currentMs.toDouble() / DAY
+    val accent = h.kind.start()
+    item {
+        val outlasted = outlastedPercent(r, day)
+        ChartPanel(r.survival.title, r.survival.caption) {
+            Text(
+                if (outlasted >= 1) "Top ${(100 - outlasted).roundToInt().coerceAtLeast(1)}%" else "Just starting",
+                color = Color.White, fontWeight = FontWeight.Black, fontSize = 40.sp,
+            )
+            Text("You've lasted longer than ${outlasted.roundToInt()}% of quit attempts in the research.", color = Color.White)
+            Text(
+                "Of attempts at your stage, about ${weekRiskPercent(r, day).roundToInt()}% slip in the next 7 days. That risk keeps falling the longer you go.",
+                color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+            )
+            LineChart(listOf(Series(sampled(r.survival, 365.0, logX = true), accent, fill = true)), 365.0, 1.0, DayTicks, logX = true, marker = day, yTicks = Pct)
+            Source(r.survival.source)
+        }
+    }
+    item {
+        val rec = r.recovery
+        val now = rec.at(day)
+        val end = rec.points.last()
+        ChartPanel(rec.title, rec.caption) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("${now.roundToInt()}%", color = Color.White, fontWeight = FontWeight.Black, fontSize = 40.sp)
+                Text(
+                    if (day >= end.day) "  as far as studies follow it" else "  ${end.value.roundToInt()}% in about ${formatDuration(((end.day - day) * DAY).toLong())}",
+                    color = Muted, modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            GradientBar((now / 100).toFloat(), h.kind.brush(), Modifier.padding(vertical = 10.dp))
+            val maxX = end.day * 1.25
+            val log = maxX > 120
+            LineChart(listOf(Series(sampled(rec, maxX, log), accent, fill = true)), maxX, 100.0, dayTicks(maxX, log), logX = log, marker = day, yTicks = listOf(0.0 to "0%", 50.0 to "50%", 100.0 to "100%"))
+            Source(rec.source)
+        }
+    }
+    item {
+        val wd = r.withdrawal
+        val peak = wd.points.maxBy { it.value }.day
+        val maxX = wd.points.last().day
+        val log = maxX > 60
+        val start = st.streakStart
+        val logged = cravings.filter { it.at >= start }.map { Point((it.at - start).toDouble() / DAY, it.intensity / 5.0) }
+        ChartPanel(wd.title, wd.caption + if (logged.isNotEmpty()) ". Dots: your logged cravings." else ".") {
+            Text(
+                when {
+                    day < peak -> "Peak expected around day ${formatCount(peak)}. It gets easier after that."
+                    wd.at(day) > 0.2 -> "Past the peak. Expect about ${(wd.at(day) * 100).roundToInt()}% of the worst now, and less each day."
+                    else -> "The chemical part is basically over. What's left is habit, and habits fade with every skipped cue."
+                },
+                color = Color.White, modifier = Modifier.padding(bottom = 12.dp),
+            )
+            LineChart(
+                listOf(Series(sampled(wd, maxX, log), accent, fill = true), Series(logged, Color.White, dots = true)),
+                maxX, 1.0, dayTicks(maxX, log), logX = log, marker = day, yTicks = listOf(0.0 to "none", 1.0 to "peak"),
+            )
+            Source(wd.source)
+        }
+    }
+    val peakPct = r.dopaminePct
+    item {
+        ChartPanel("Dopamine", null) {
+            if (peakPct != null) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(formatCount(st.unitsAvoided), color = Color.White, fontWeight = FontWeight.Black, fontSize = 40.sp)
+                    Text("  hits dodged", color = Muted, modifier = Modifier.padding(bottom = 8.dp))
+                }
+                if (h.perDay > 0) Text("≈ ${formatCount(h.perDay)} artificial spikes a day you no longer put your brain through.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(r.dopamineNote, color = Color.White, modifier = Modifier.padding(vertical = 10.dp))
+            if (peakPct != null && h.perDay > 0) {
+                val (using, clean) = rollercoaster(h.perDay, peakPct)
+                Text("A day while using vs. a clean day", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+                LineChart(
+                    listOf(Series(using, Bad), Series(clean, Good)), 24.0, peakPct + 20.0,
+                    listOf(0.0 to "0:00", 6.0 to "6:00", 12.0 to "12:00", 18.0 to "18:00", 24.0 to "24:00"),
+                    baseline = 100.0, yTicks = listOf(100.0 to "100%", peakPct.toDouble() to "$peakPct%"),
+                )
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Legend(Bad, "using: spikes, then dips below normal"); Spacer(Modifier.width(12.dp)); Legend(Good, "clean")
+                }
+                Source("Illustration, not measured: spikes and dips follow how tolerance works, sized from the peak below. Dashed line = your natural baseline.")
+            }
+        }
+    }
+    item {
+        val mine = when (h.kind) {
+            Kind.POUCHES, Kind.CIGARETTES, Kind.VAPE -> "Nicotine"
+            Kind.ALCOHOL -> "Alcohol"
+            Kind.SUGAR -> "Tasty food"
+            else -> null
+        }
+        val scale = (DopamineScale + if (h.kind == Kind.ALCOHOL) listOf("Alcohol" to 200) else emptyList()).sortedBy { it.second }
+        ChartPanel("How big is the hit?", "Peak dopamine in the reward centre, % of normal") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                scale.forEach { (name, pct) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, color = if (name == mine) Color.White else Muted, fontWeight = if (name == mine) FontWeight.Bold else null, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.width(104.dp))
+                        GradientBar(pct / 1000f, if (name == mine) h.kind.brush() else Brush.horizontalGradient(listOf(Muted, Muted)), Modifier.weight(1f))
+                        Text("  $pct%", color = if (name == mine) Color.White else Muted, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Source("Rounded figures from rat brain studies (Di Chiara & Imperato 1988 and later work), widely used to compare rewards. Real values vary with dose and person.")
+        }
+    }
+    item { Text("Research curves are averages from studies, not predictions for you. Not medical advice.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+}
+
+@Composable
+private fun Source(text: String) {
+    Text(text, color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 10.dp))
+}
+
+@Composable
+private fun Legend(color: Color, label: String) {
+    Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+    Text("  $label", color = Muted, style = MaterialTheme.typography.labelSmall)
 }
 
 private fun LazyListScope.badgesTab(ach: List<Achievement>, open: (Achievement) -> Unit) {

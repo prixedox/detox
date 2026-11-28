@@ -75,4 +75,38 @@ class LogicTest {
         assertEquals("3.4", formatCount(3.4))
         assertEquals("1 234", formatCount(1234.7))
     }
+
+    @Test fun curveInterpolatesAndHoldsEnds() {
+        val c = Curve("t", "c", "s", listOf(Point(0.0, 0.0), Point(10.0, 100.0)))
+        assertEquals(50.0, c.at(5.0), 1e-9)
+        assertEquals(0.0, c.at(-1.0), 1e-9)
+        assertEquals(100.0, c.at(99.0), 1e-9)
+    }
+
+    @Test fun whereYouStand() {
+        val r = Kind.POUCHES.research
+        // Survival 0.25 at 30 days and 0.12 at 90: a month in, you beat 75% of attempts.
+        assertEquals(75.0, outlastedPercent(r, 30.0), 1e-9)
+        assertTrue(weekRiskPercent(r, 1.0) > weekRiskPercent(r, 60.0))
+    }
+
+    @Test fun everyKindHasConsistentResearchAndBrainBadges() {
+        Kind.entries.forEach { k ->
+            val r = k.research
+            listOf(r.withdrawal, r.recovery, r.survival).forEach { c ->
+                assertEquals("$k ${c.title} sorted", c.points.sortedBy { it.day }, c.points)
+            }
+            val h = habit.copy(kind = k)
+            val ids = achievements(h, stats(h, emptyList(), emptyList(), at("2027-11-02")), emptyList(), at("2027-11-02"), utc).map { it.id }
+            assertTrue("$k brain badges", "rank50" in ids && "brain100" in ids)
+        }
+        assertTrue("rank95" in achievements(habit, stats(habit, emptyList(), emptyList(), at("2026-11-03")), emptyList(), at("2026-11-03"), utc).map { it.id })
+    }
+
+    @Test fun rollercoasterSpikesAndSags() {
+        val (using, clean) = rollercoaster(10.0, 225)
+        assertEquals(289, using.size)
+        assertTrue(using.maxOf { it.value } <= 225.0 && using.maxOf { it.value } > 200)
+        assertTrue(using.minOf { it.value } < 100 && clean.minOf { it.value } >= 100)
+    }
 }

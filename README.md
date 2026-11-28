@@ -4,6 +4,7 @@ Personal Android app that tracks quitting things (nicotine pouches, cigarettes, 
 
 - Live clean-time counter, money saved, units skipped, best streak, and life regained for cigarettes (11 min per cigarette, Shaw et al., BMJ 2000).
 - Body recovery timeline per substance, written from public health sources (NHS, CDC, WHO, published studies). General information, not medical advice.
+- Brain tab: where you stand against published relapse curves (top X%, risk of slipping in the next week), receptor or habit recovery, the expected withdrawal curve with your logged cravings, dopamine hits dodged, an illustrated using-vs-clean dopamine day and a dopamine size comparison. Every chart cites its source in the app.
 - Around 70 achievements per tracker: streak, money, units skipped, cravings beaten, body milestones and specials.
 - Craving SOS: 3-minute box-breathing timer, your own reason for quitting, a tip, and intensity and trigger logging.
 - Charts: streak history, cravings per day and per hour, top triggers, and savings projection.
